@@ -13,8 +13,15 @@ from fastapi.responses import Response
 from app.hardware.sandbox import generate_sandbox_cad_and_scan, get_sandbox_library
 from app.metrology.icp_engine import run_icp_comparison, reconstruct_watertight_mesh, identify_part_3d
 from app.core.history_db import log_inspection, get_recent_inspections
+from app.core.calibration_db import (
+    activate_calibration_profile,
+    create_calibration_profile,
+    get_active_calibration_profile,
+    list_calibration_profiles,
+)
 from app.vision.ocr_engine import run_ocr_with_semantics
 from app.core.device import get_compute_device
+from pydantic import BaseModel, Field
 
 app = FastAPI(title="CV-CAD Inspector API", version="0.2.0")
 
@@ -22,7 +29,7 @@ _ALLOWED_ORIGINS = [
     o.strip()
     for o in os.getenv(
         "CORS_ORIGINS",
-        "http://localhost:8000,http://127.0.0.1:8000,http://localhost:5173,http://127.0.0.1:5173,null",
+        "http://localhost:5173,http://127.0.0.1:5173",
     ).split(",")
     if o.strip()
 ]
@@ -48,6 +55,35 @@ async def api_key_guard(request, call_next):
 
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
+MAX_VISION_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB
+
+
+async def _read_vision_upload(file: UploadFile) -> bytes:
+    content_type = (file.content_type or "").lower()
+    if content_type and not content_type.startswith("image/"):
+        raise HTTPException(status_code=415, detail="Vision uploads must be image files.")
+    raw_bytes = await file.read()
+    if len(raw_bytes) > MAX_VISION_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image too large (max 20 MB).")
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded image is empty.")
+    return raw_bytes
+
+
+class CalibrationProfileCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    sensor_type: str = Field(min_length=1, max_length=50)
+    fixture_name: str = Field(min_length=1, max_length=100)
+    expected_dimension_mm: float = Field(gt=0, le=10000)
+    measured_dimension_mm: float = Field(gt=0, le=10000)
+    icp_fitness: float = Field(ge=0, le=1)
+    icp_rmse: float = Field(ge=0, le=100)
+    reprojection_error_px: float = Field(ge=0, le=100)
+
+
+class ManualAlignRequest(BaseModel):
+    src_pts: list[list[float]]
+    tgt_pts: list[list[float]]
 
 # Thread-safe in-memory active reference CAD point cloud & mesh (populated by /api/cad/upload)
 _CAD_LOCK = threading.Lock()
@@ -56,12 +92,61 @@ ACTIVE_REF_CAD: dict = {"name": None, "pcd": None, "mesh": None}
 
 @app.get("/api/health")
 def health_check():
+    active_calibration = get_active_calibration_profile()
     return {
         "status": "ok",
         "mode": "sandbox",
         "active_cad": ACTIVE_REF_CAD["name"] or "default_sandbox",
+        "active_calibration": (
+            active_calibration["name"] if active_calibration is not None else None
+        ),
         **get_compute_device(),
     }
+
+
+@app.get("/api/calibration")
+def calibration_profiles():
+    profiles = list_calibration_profiles()
+    active = next((profile for profile in profiles if profile["active"] == 1), None)
+    return {"items": profiles, "active": active}
+
+
+@app.post("/api/calibration")
+def save_calibration_profile(payload: CalibrationProfileCreate):
+    scale_error = abs(payload.measured_dimension_mm - payload.expected_dimension_mm)
+    scale_error_pct = scale_error / payload.expected_dimension_mm * 100.0
+    passed = (
+        payload.icp_fitness >= 0.90
+        and payload.icp_rmse <= 0.50
+        and payload.reprojection_error_px <= 1.50
+        and scale_error_pct <= 1.00
+    )
+    profile = create_calibration_profile(
+        {
+            "name": payload.name,
+            "sensor_type": payload.sensor_type,
+            "fixture_name": payload.fixture_name,
+            "expected_dimension_mm": payload.expected_dimension_mm,
+            "measured_dimension_mm": payload.measured_dimension_mm,
+            "icp_fitness": payload.icp_fitness,
+            "icp_rmse": payload.icp_rmse,
+            "reprojection_error_px": payload.reprojection_error_px,
+            "status": "PASS" if passed else "FAIL",
+            "calibrated_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+    return profile
+
+
+@app.post("/api/calibration/{profile_id}/activate")
+def activate_calibration(profile_id: int):
+    profiles = list_calibration_profiles()
+    profile = next((item for item in profiles if item["id"] == profile_id), None)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Calibration profile not found.")
+    if profile["status"] != "PASS":
+        raise HTTPException(status_code=409, detail="Only passing calibration profiles can be activated.")
+    return activate_calibration_profile(profile_id)
 
 
 @app.post("/api/cad/upload")
@@ -150,6 +235,59 @@ def run_sandbox_scan(
     if active_mesh is not None:
         result["ref_mesh"] = active_mesh
 
+    active_calibration = get_active_calibration_profile()
+    if active_calibration is not None:
+        scale_factor = (
+            float(active_calibration["measured_dimension_mm"])
+            / float(active_calibration["expected_dimension_mm"])
+        )
+        calibrated_points = np.asarray(result["points"], dtype=np.float64) * scale_factor
+        calibrated_deviations = np.asarray(result["deviations"], dtype=np.float64) * scale_factor
+        result["points"] = calibrated_points.tolist()
+        result["deviations"] = calibrated_deviations.tolist()
+        if "ref_points" in result:
+            result["ref_points"] = (
+                np.asarray(result["ref_points"], dtype=np.float64) * scale_factor
+            ).tolist()
+        for key in (
+            "min_deviation_mm",
+            "max_deviation_mm",
+            "rms_deviation_mm",
+            "flatness_mm",
+            "est_diameter_mm",
+            "cylindricity_mm",
+            "concentricity_mm",
+            "perpendicularity_mm",
+            "inlier_rmse",
+        ):
+            if key in result:
+                result[key] = round(float(result[key]) * scale_factor, 4)
+        result["calibration"] = {
+            "profile_id": active_calibration["id"],
+            "name": active_calibration["name"],
+            "scale_factor": round(scale_factor, 6),
+        }
+        in_tolerance_pct = float(
+            np.mean(np.abs(calibrated_deviations) <= tolerance_mm) * 100.0
+        )
+        result["in_tolerance_pct"] = round(in_tolerance_pct, 2)
+        result["status"] = (
+            "PASS"
+            if in_tolerance_pct >= 95.0
+            and np.max(np.abs(calibrated_deviations)) <= tolerance_mm * 2.0
+            else "FAIL"
+        )
+        result["defects_count"] = int(
+            np.sum(np.abs(calibrated_deviations) > tolerance_mm)
+        )
+        result["severity"] = (
+            "NONE"
+            if in_tolerance_pct >= 99.0
+            else ("MINOR" if in_tolerance_pct >= 90.0 else "CRITICAL")
+        )
+    else:
+        result["calibration"] = None
+
     # Generate 2D Panoramic (360° unwrapped) surface map from aligned points
     pts = np.asarray(result["points"])
     devs = np.asarray(result["deviations"])
@@ -188,7 +326,14 @@ def inspection_history(limit: int = Query(10, ge=1, le=50)):
 @app.post("/api/vision/ocr")
 async def ocr_identify(file: UploadFile = File(None)):
     """Extracts text from an uploaded image (or sandbox) and classifies what it is."""
-    img_bytes = await file.read() if file is not None else None
+    img_bytes = await _read_vision_upload(file) if file is not None else None
+    if img_bytes is not None:
+        try:
+            from PIL import Image
+            with Image.open(io.BytesIO(img_bytes)) as image:
+                image.verify()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid or corrupt image.") from exc
     return run_ocr_with_semantics(img_bytes)
 
 
@@ -202,16 +347,27 @@ async def surface_defect_diff(
     using normalized luminance difference (or runs a sandbox simulation).
     """
     if golden is not None and test is not None:
-        from PIL import Image
+        from PIL import Image, UnidentifiedImageError
 
-        g_arr = np.asarray(
-            Image.open(io.BytesIO(await golden.read())).convert("L").resize((256, 256)),
-            dtype=np.float32,
-        )
-        t_arr = np.asarray(
-            Image.open(io.BytesIO(await test.read())).convert("L").resize((256, 256)),
-            dtype=np.float32,
-        )
+        try:
+            golden_bytes = await _read_vision_upload(golden)
+            test_bytes = await _read_vision_upload(test)
+            with Image.open(io.BytesIO(golden_bytes)) as golden_image:
+                golden_image.verify()
+            with Image.open(io.BytesIO(test_bytes)) as test_image:
+                test_image.verify()
+            g_arr = np.asarray(
+                Image.open(io.BytesIO(golden_bytes)).convert("L").resize((256, 256)),
+                dtype=np.float32,
+            )
+            t_arr = np.asarray(
+                Image.open(io.BytesIO(test_bytes)).convert("L").resize((256, 256)),
+                dtype=np.float32,
+            )
+        except HTTPException:
+            raise
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid or corrupt surface image.") from exc
         diff = np.abs(g_arr - t_arr) / 255.0
         defect_ratio = float(np.mean(diff > 0.15))
         score = round((1.0 - float(np.mean(diff))) * 100.0, 2)
@@ -248,15 +404,21 @@ def auto_identify_and_scan(tolerance_mm: float = Query(0.15, ge=0.01, le=2.0)):
 
 
 @app.post("/api/scan/manual-align")
-def manual_three_point_align(
-    src_pts: list[list[float]],
-    tgt_pts: list[list[float]],
-):
+def manual_three_point_align(payload: ManualAlignRequest):
     """Computes rigid 3D alignment transform from 3+ user-picked point pairs (SVD/Kabsch)."""
+    src_pts = payload.src_pts
+    tgt_pts = payload.tgt_pts
     if len(src_pts) < 3 or len(src_pts) != len(tgt_pts):
         raise HTTPException(status_code=400, detail="Provide at least 3 matching point pairs.")
-    p = np.asarray(src_pts, dtype=np.float64)
-    q = np.asarray(tgt_pts, dtype=np.float64)
+    try:
+        p = np.asarray(src_pts, dtype=np.float64)
+        q = np.asarray(tgt_pts, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Point coordinates must be numeric.") from exc
+    if p.shape != q.shape or p.ndim != 2 or p.shape[1] != 3:
+        raise HTTPException(status_code=400, detail="Source and target points must be matching Nx3 arrays.")
+    if not np.isfinite(p).all() or not np.isfinite(q).all():
+        raise HTTPException(status_code=400, detail="Point coordinates must be finite.")
     p_mean, q_mean = p.mean(axis=0), q.mean(axis=0)
     H = (p - p_mean).T @ (q - q_mean)
     U, _, Vt = np.linalg.svd(H)

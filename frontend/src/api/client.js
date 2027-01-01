@@ -12,8 +12,12 @@ export function getApiBase() {
 async function request(path, options = {}) {
   const url = `${getApiBase()}${path}`;
   let res;
+  const apiKey = window.__CV_CAD_API_KEY__;
+  const headers = new Headers(options.headers || {});
+  if (apiKey) headers.set('X-API-Key', apiKey);
+  const requestOptions = { ...options, headers };
   try {
-    res = await fetch(url, options);
+    res = await fetch(url, requestOptions);
   } catch (err) {
     throw new Error(`Backend unreachable at ${getApiBase()} (${err.message})`);
   }
@@ -45,19 +49,25 @@ export const api = {
     return request('/api/cad/upload', { method: 'POST', body: form });
   },
 
-  runSandboxScan: (params = {}) =>
-    request('/api/scan/sandbox', {
+  runSandboxScan: (params = {}) => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null) query.set(key, String(value));
+    });
+    return request(`/api/scan/sandbox${query.size ? `?${query}` : ''}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
-    }),
+    });
+  },
 
-  autoIdentify: (params = {}) =>
-    request('/api/scan/auto-identify', {
+  autoIdentify: (params = {}) => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null) query.set(key, String(value));
+    });
+    return request(`/api/scan/auto-identify${query.size ? `?${query}` : ''}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
-    }),
+    });
+  },
 
   reconstructMesh: (fmt = 'stl') =>
     request(`/api/scan/reconstruct?fmt=${encodeURIComponent(fmt)}`, {
@@ -69,8 +79,8 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        source_points: sourcePoints,
-        target_points: targetPoints,
+        src_pts: sourcePoints,
+        tgt_pts: targetPoints,
       }),
     }),
 

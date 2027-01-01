@@ -1,18 +1,11 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CV-CAD Inspector — Multi-Sensor Metrology Command Center</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.162.0/build/three.module.js",
-        "three/addons/": "https://unpkg.com/three@0.162.0/examples/jsm/"
-      }
-    }
-  </script>
+  <link rel="stylesheet" href="/src/styles/foundation.css" />
   <style>
     body { background-color: #0B111A; }
     .panel {
@@ -30,10 +23,12 @@
   </style>
 </head>
 <body class="text-slate-100 h-screen flex flex-col overflow-hidden font-sans select-none">
+  <a class="skip-link" href="#main-workspace">Skip to main workspace</a>
+  <div id="app-live-region" class="sr-only" role="status" aria-live="polite"></div>
 
   <!-- Top Command Bar -->
-  <header class="h-12 bg-[#111924] border-b border-[#1E293B] px-3 flex items-center justify-between shrink-0 text-xs">
-    <div class="flex items-center gap-2.5">
+  <header class="h-12 bg-[#111924] border-b border-[#1E293B] px-3 flex items-center justify-between shrink-0 text-xs" aria-label="Application status and actions">
+    <div class="topbar-brand flex items-center gap-2.5">
       <div class="w-7 h-7 rounded bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center text-cyan-400 font-bold">
         ⬡
       </div>
@@ -44,7 +39,7 @@
     </div>
 
     <!-- Status Pills -->
-    <div class="hidden xl:flex items-center gap-2 font-mono text-[11px]">
+    <div class="topbar-status hidden xl:flex items-center gap-2 font-mono text-[11px]">
       <span id="backend-badge" class="px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
         ● 3D SCANNER: CHECKING
       </span>
@@ -68,7 +63,11 @@
     </div>
 
     <!-- Action Controls -->
-    <div class="flex items-center gap-2">
+    <div class="topbar-actions flex items-center gap-2">
+      <div class="mode-switch" aria-label="Interface mode">
+        <button type="button" class="mode-btn" data-mode="operator" aria-pressed="false">Operator</button>
+        <button type="button" class="mode-btn active" data-mode="engineer" aria-pressed="true">Engineer</button>
+      </div>
       <label class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 cursor-pointer transition">
         Upload CAD
         <input id="cad-upload" type="file" accept=".step,.stp,.iges,.igs,.stl,.obj,.ply,.glb,.gltf,.xyz" class="hidden" />
@@ -82,8 +81,314 @@
     </div>
   </header>
 
-  <!-- 4-Quadrant Grid -->
-  <main class="flex-1 grid grid-cols-2 grid-rows-2 gap-2 p-2 overflow-hidden">
+  <div id="operator-verdict" class="operator-verdict" aria-live="polite">READY</div>
+
+  <div class="app-content">
+    <aside class="workflow-nav" aria-label="Application workflow">
+      <button type="button" class="workflow-item" data-workflow="setup">
+        <span class="workflow-icon" aria-hidden="true">1</span>
+        <span>Setup</span>
+      </button>
+      <button type="button" class="workflow-item" data-workflow="calibration">
+        <span class="workflow-icon" aria-hidden="true">2</span>
+        <span>Calibration</span>
+      </button>
+      <button type="button" class="workflow-item active" data-workflow="inspection">
+        <span class="workflow-icon" aria-hidden="true">3</span>
+        <span>Inspection</span>
+      </button>
+      <button type="button" class="workflow-item" data-workflow="surface">
+        <span class="workflow-icon" aria-hidden="true">4</span>
+        <span>Surface</span>
+      </button>
+      <button type="button" class="workflow-item" data-workflow="vision">
+        <span class="workflow-icon" aria-hidden="true">5</span>
+        <span>Vision</span>
+      </button>
+      <button type="button" class="workflow-item" data-workflow="metrology">
+        <span class="workflow-icon" aria-hidden="true">GD</span>
+        <span>GD&amp;T / SPC</span>
+      </button>
+      <button type="button" class="workflow-item" data-workflow="history">
+        <span class="workflow-icon" aria-hidden="true">7</span>
+        <span>History</span>
+      </button>
+      <button type="button" class="workflow-item" data-workflow="reports">
+        <span class="workflow-icon" aria-hidden="true">8</span>
+        <span>Reports</span>
+      </button>
+    </aside>
+
+    <section id="setup-view" class="workflow-view" hidden aria-labelledby="setup-view-title">
+      <div class="workflow-view-header">
+        <div>
+          <h1 id="setup-view-title" class="workflow-view-title">Inspection Setup</h1>
+          <p class="workflow-view-subtitle">Prepare the reference, part, and scan parameters.</p>
+        </div>
+        <span id="setup-backend-status" class="workflow-status">Checking backend</span>
+      </div>
+      <div class="workflow-grid">
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">Reference CAD</h2>
+          <label class="workflow-field">
+            <span>CAD file</span>
+            <span id="setup-cad-name" class="profile-meta">Default sandbox reference</span>
+          </label>
+          <div class="workflow-actions">
+            <label class="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-xs cursor-pointer">
+              Upload CAD
+              <input id="setup-cad-upload" type="file" accept=".step,.stp,.iges,.igs,.stl,.obj,.ply,.glb,.gltf,.xyz" class="hidden" />
+            </label>
+          </div>
+        </section>
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">Part and Tolerance</h2>
+          <label class="workflow-field">
+            <span>Part</span>
+            <select id="setup-part-select">
+              <option value="Flanged_Shaft_04">Shaft-409</option>
+              <option value="Bearing_Housing_12">Housing-12</option>
+              <option value="Bracket_Mount_07">Bracket-07</option>
+            </select>
+          </label>
+          <label class="workflow-field">
+            <span>Tolerance: <strong id="setup-tolerance-value" class="mono-num">0.15 mm</strong></span>
+            <input id="setup-tolerance" type="range" min="0.05" max="0.50" step="0.01" value="0.15" />
+          </label>
+          <div class="workflow-actions">
+            <button id="setup-auto-id" type="button" class="px-3 py-2 rounded bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-300">Auto-ID</button>
+            <button id="setup-run-scan" type="button" class="px-3 py-2 rounded bg-cyan-500 text-slate-950 text-xs font-semibold">Run Scan</button>
+          </div>
+        </section>
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">Calibration Status</h2>
+          <div id="setup-calibration-status" class="workflow-status">Checking profiles</div>
+        </section>
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">Last Setup</h2>
+          <div id="setup-last-result" class="profile-meta">No scan has been run in this session.</div>
+        </section>
+      </div>
+    </section>
+
+    <section id="calibration-view" class="workflow-view" hidden aria-labelledby="calibration-view-title">
+      <div class="workflow-view-header">
+        <div>
+          <h1 id="calibration-view-title" class="workflow-view-title">Sensor Calibration</h1>
+          <p class="workflow-view-subtitle">Create and activate a validated scanner or camera profile.</p>
+        </div>
+        <span id="calibration-active-status" class="workflow-status">No active profile</span>
+      </div>
+      <div class="workflow-grid">
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">Calibration Profile</h2>
+          <label class="workflow-field"><span>Profile name</span><input id="cal-name" value="Primary Scanner" /></label>
+          <label class="workflow-field">
+            <span>Sensor type</span>
+            <select id="cal-sensor"><option value="3D Scanner">3D Scanner</option><option value="RGB Camera">RGB Camera</option></select>
+          </label>
+          <label class="workflow-field"><span>Fixture name</span><input id="cal-fixture" value="Gauge Block A" /></label>
+          <label class="workflow-field"><span>Expected dimension (mm)</span><input id="cal-expected" type="number" min="0.001" step="0.001" value="100.000" /></label>
+          <label class="workflow-field"><span>Measured dimension (mm)</span><input id="cal-measured" type="number" min="0.001" step="0.001" value="100.000" /></label>
+        </section>
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">Validation Metrics</h2>
+          <label class="workflow-field"><span>ICP fitness (0–1)</span><input id="cal-fitness" type="number" min="0" max="1" step="0.001" value="0.995" /></label>
+          <label class="workflow-field"><span>ICP RMSE (mm)</span><input id="cal-rmse" type="number" min="0" max="100" step="0.001" value="0.080" /></label>
+          <label class="workflow-field"><span>Reprojection error (px)</span><input id="cal-reprojection" type="number" min="0" max="100" step="0.001" value="0.350" /></label>
+          <div id="cal-result" class="workflow-status" style="margin-top:12px;">Ready to validate</div>
+          <div class="workflow-actions">
+            <button id="cal-save" type="button" class="px-3 py-2 rounded bg-cyan-500 text-slate-950 text-xs font-semibold">Validate and Save</button>
+          </div>
+        </section>
+        <section class="workflow-card" style="grid-column: 1 / -1;">
+          <h2 class="workflow-card-title">Calibration Profiles</h2>
+          <div id="cal-profile-list" class="profile-list">
+            <span class="profile-meta">Loading profiles...</span>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="surface-view" class="workflow-view" hidden aria-labelledby="surface-view-title">
+      <div class="workflow-view-header">
+        <div>
+          <h1 id="surface-view-title" class="workflow-view-title">Surface Analysis</h1>
+          <p class="workflow-view-subtitle">Inspect signed deviation across 360 degrees.</p>
+        </div>
+        <span id="surface-status" class="workflow-status">Waiting for scan</span>
+      </div>
+      <div class="analysis-grid">
+        <section class="workflow-card surface-map-card">
+          <h2 class="workflow-card-title">360 Degree Unwrapped Surface</h2>
+          <canvas id="surface-canvas" class="analysis-canvas" tabindex="0" role="img" aria-label="360 degree surface deviation map"></canvas>
+          <div class="surface-ruler"><span>0°</span><span>90°</span><span>180°</span><span>270°</span><span>360°</span></div>
+          <div class="workflow-actions">
+            <label class="workflow-field compact-field">
+              <span>Defect filter</span>
+              <input id="surface-defects-only" type="checkbox" />
+            </label>
+            <button id="surface-diff-view-btn" type="button" class="px-3 py-2 rounded bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-300">Run Surface Diff</button>
+          </div>
+        </section>
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">Selected Region</h2>
+          <div class="metric-stack">
+            <div><span>Azimuth</span><strong id="surface-angle">--</strong></div>
+            <div><span>Z position</span><strong id="surface-z">--</strong></div>
+            <div><span>Deviation</span><strong id="surface-dev">--</strong></div>
+            <div><span>Severity</span><strong id="surface-severity">--</strong></div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="vision-view" class="workflow-view" hidden aria-labelledby="vision-view-title">
+      <div class="workflow-view-header">
+        <div>
+          <h1 id="vision-view-title" class="workflow-view-title">Vision and OCR</h1>
+          <p class="workflow-view-subtitle">Review markings, confidence, and detected bores.</p>
+        </div>
+        <span id="vision-status" class="workflow-status">Ready</span>
+      </div>
+      <div class="analysis-grid">
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">Image Preview</h2>
+          <div class="vision-preview">
+            <svg viewBox="0 0 400 220" aria-label="Simulated optical inspection view">
+              <circle cx="200" cy="110" r="88" fill="#1e293b" stroke="#e2e8f0" stroke-width="5" stroke-opacity="0.7" />
+              <circle cx="200" cy="110" r="56" fill="#0f172a" stroke="#475569" stroke-width="2" />
+              <circle cx="200" cy="110" r="24" fill="#020617" stroke="#38bdf8" stroke-width="1" stroke-dasharray="3 3" />
+              <line x1="185" y1="110" x2="215" y2="110" stroke="#38bdf8" />
+              <line x1="200" y1="95" x2="200" y2="125" stroke="#38bdf8" />
+            </svg>
+            <div id="vision-bore-overlays" class="bore-overlays"></div>
+          </div>
+          <div class="workflow-actions">
+            <label class="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-xs cursor-pointer">
+              Upload Image
+              <input id="vision-image-upload" type="file" accept="image/*" class="hidden" />
+            </label>
+            <button id="vision-run-ocr" type="button" class="px-3 py-2 rounded bg-cyan-500 text-slate-950 text-xs font-semibold">Run OCR</button>
+          </div>
+        </section>
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">Detected Markings</h2>
+          <div id="vision-detections" class="detection-list">
+            <span class="profile-meta">Run OCR to extract markings.</span>
+          </div>
+          <h2 class="workflow-card-title bore-title">Bore Measurements</h2>
+          <div id="vision-bores" class="detection-list">
+            <span class="profile-meta">No bore measurements loaded.</span>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="metrology-view" class="workflow-view" hidden aria-labelledby="metrology-view-title">
+      <div class="workflow-view-header">
+        <div>
+          <h1 id="metrology-view-title" class="workflow-view-title">GD&amp;T and SPC</h1>
+          <p class="workflow-view-subtitle">Review feature tolerances and inspection trends.</p>
+        </div>
+        <span id="metrology-status" class="workflow-status">Waiting for scan</span>
+      </div>
+      <div class="metrology-grid">
+        <section class="workflow-card metrology-summary">
+          <h2 class="workflow-card-title">Inspection Summary</h2>
+          <div class="metric-stack">
+            <div><span>RMS deviation</span><strong id="metrology-rms">--</strong></div>
+            <div><span>In tolerance</span><strong id="metrology-tolerance-pct">--</strong></div>
+            <div><span>Defects</span><strong id="metrology-defects">--</strong></div>
+            <div><span>Overall status</span><strong id="metrology-status-value">--</strong></div>
+          </div>
+        </section>
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">RMS Trend</h2>
+          <canvas id="metrology-spc-canvas" class="analysis-canvas compact-canvas" aria-label="RMS deviation trend"></canvas>
+        </section>
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">Deviation Distribution</h2>
+          <canvas id="metrology-hist-canvas" class="analysis-canvas compact-canvas" aria-label="Deviation distribution"></canvas>
+        </section>
+        <section class="workflow-card metrology-table-card">
+          <h2 class="workflow-card-title">GD&amp;T Features</h2>
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Feature</th><th>Symbol</th><th>Actual</th><th>Limit</th><th>Status</th></tr></thead>
+              <tbody>
+                <tr><td>Flatness</td><td>⏥</td><td id="metrology-flatness">--</td><td id="metrology-flatness-limit">--</td><td id="metrology-flatness-status">--</td></tr>
+                <tr><td>Est. diameter</td><td>⌀</td><td id="metrology-diameter">--</td><td>Reference</td><td>--</td></tr>
+                <tr><td>Cylindricity</td><td>⌭</td><td id="metrology-cylindricity">--</td><td id="metrology-cylindricity-limit">--</td><td id="metrology-cylindricity-status">--</td></tr>
+                <tr><td>Concentricity</td><td>⌖</td><td id="metrology-concentricity">--</td><td id="metrology-concentricity-limit">--</td><td id="metrology-concentricity-status">--</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="history-view" class="workflow-view" hidden aria-labelledby="history-view-title">
+      <div class="workflow-view-header">
+        <div>
+          <h1 id="history-view-title" class="workflow-view-title">Inspection History</h1>
+          <p class="workflow-view-subtitle">Search, filter, and reopen recorded inspections.</p>
+        </div>
+        <span id="history-status" class="workflow-status">Loading history</span>
+      </div>
+      <div class="workflow-card history-controls-card">
+        <div class="history-controls">
+          <label class="workflow-field"><span>Search part</span><input id="history-search" type="search" placeholder="Part name" /></label>
+          <label class="workflow-field"><span>Status</span><select id="history-status-filter"><option value="">All statuses</option><option value="PASS">Pass</option><option value="FAIL">Fail</option></select></label>
+          <button id="history-refresh" type="button" class="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-xs">Refresh</button>
+        </div>
+      </div>
+      <div class="workflow-card" style="margin-top:12px;">
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Timestamp</th><th>Part</th><th>Status</th><th>RMS</th><th>In tolerance</th><th>Flatness</th></tr></thead>
+            <tbody id="history-table-body"><tr><td colspan="6">Loading...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="reports-view" class="workflow-view" hidden aria-labelledby="reports-view-title">
+      <div class="workflow-view-header">
+        <div>
+          <h1 id="reports-view-title" class="workflow-view-title">Inspection Report</h1>
+          <p class="workflow-view-subtitle">Preview traceability details and export the current result.</p>
+        </div>
+        <span id="report-status" class="workflow-status">No current report</span>
+      </div>
+      <div class="report-layout">
+        <section class="workflow-card report-preview">
+          <h2 class="workflow-card-title">Report Preview</h2>
+          <div class="report-heading">
+            <div><strong>CV-CAD Inspection Report</strong><span id="report-timestamp">Timestamp: --</span></div>
+            <span id="report-pass-fail" class="workflow-status">READY</span>
+          </div>
+          <div class="report-metrics">
+            <div><span>Part</span><strong id="report-part">--</strong></div>
+            <div><span>RMS deviation</span><strong id="report-rms">--</strong></div>
+            <div><span>In tolerance</span><strong id="report-tolerance">--</strong></div>
+            <div><span>Defects</span><strong id="report-defects">--</strong></div>
+          </div>
+        </section>
+        <section class="workflow-card">
+          <h2 class="workflow-card-title">Export Actions</h2>
+          <div class="workflow-actions report-actions">
+            <button id="report-json" type="button" disabled class="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-xs">JSON</button>
+            <button id="report-csv" type="button" disabled class="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-xs">CSV</button>
+            <button id="report-stl" type="button" disabled class="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-xs">STL</button>
+            <button id="report-print" type="button" disabled class="px-3 py-2 rounded bg-cyan-500 text-slate-950 text-xs font-semibold">Printable PDF</button>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- 4-Quadrant Grid -->
+    <main id="main-workspace" class="workspace-grid" aria-label="Metrology inspection workspace">
 
     <!-- QUADRANT 1 (Top-Left): 3D Point Cloud Deviation -->
     <section class="panel rounded-lg flex flex-col overflow-hidden relative">
@@ -95,6 +400,11 @@
             <input id="tol-slider" type="range" min="0.05" max="0.50" step="0.01" value="0.15" class="w-16 accent-cyan-400" />
             <span id="tol-val" class="font-mono text-cyan-400">0.15</span>
           </label>
+          <div class="camera-presets" aria-label="Camera presets">
+            <button type="button" data-camera="top">Top</button>
+            <button type="button" data-camera="front">Front</button>
+            <button type="button" data-camera="side">Side</button>
+          </div>
           <button id="reset-cam-btn" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer">Iso</button>
         </div>
       </div>
@@ -204,7 +514,9 @@
         <div class="flex justify-between text-[10px] font-mono text-slate-400 px-1">
           <span>0°</span><span>45°</span><span>90°</span><span>135°</span><span>180°</span><span>225°</span><span>270°</span><span>315°</span><span>360°</span>
         </div>
-        <canvas id="pano-canvas" class="w-full flex-1 rounded bg-[#0B111A] border border-slate-700 cursor-crosshair"></canvas>
+        <canvas id="pano-canvas" class="w-full flex-1 rounded bg-[#0B111A] border border-slate-700 cursor-crosshair" role="img" aria-label="360 degree panoramic deviation map">
+          360 degree deviation map. Select a point by using a supporting table or metrology view.
+        </canvas>
         <div class="flex items-center justify-between text-[11px] font-mono text-slate-400 pt-0.5">
           <span id="pano-footer">Defects detected: -- | Severity: -- | Inspection Area: 4,520 mm²</span>
           <span id="surface-diff-result" class="text-cyan-300"></span>
@@ -217,10 +529,10 @@
       <div class="panel-header px-3 py-1.5 flex items-center justify-between text-xs shrink-0">
         <span class="font-semibold text-slate-200">SPC Trends & GD&T Tolerance</span>
         <div class="flex items-center gap-1.5 text-[10px]">
-          <button id="export-stl-btn" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 cursor-pointer">.STL</button>
-          <button id="export-btn" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer">JSON</button>
-          <button id="export-csv-btn" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer">CSV</button>
-          <button id="export-pdf-btn" class="px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 cursor-pointer">PDF</button>
+          <button id="export-stl-btn" disabled class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 cursor-pointer">.STL</button>
+          <button id="export-btn" disabled class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer">JSON</button>
+          <button id="export-csv-btn" disabled class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer">CSV</button>
+          <button id="export-pdf-btn" disabled class="px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 cursor-pointer">PDF</button>
         </div>
       </div>
 
@@ -290,389 +602,9 @@
     </section>
 
   </main>
+  </div>
 
-  <script type="module">
-    import * as THREE from 'three';
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-
-    const API_BASE = window.CV_CAD_API_BASE || 'http://localhost:8000';
-    const container = document.getElementById('viewport');
-    const scene = new THREE.Scene();
-
-    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
-    camera.position.set(3.8, 3.0, 3.8);
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(container.clientWidth, container.clientHeight);
-    container.appendChild(renderer.domElement);
-
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.target.set(0, 1.0, 0);
-
-    scene.add(new THREE.GridHelper(6, 12, 0x334155, 0x1E293B));
-    scene.add(new THREE.AxesHelper(1.2));
-    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
-    dirLight.position.set(5, 8, 5);
-    scene.add(dirLight);
-
-    let scanCloud = null;
-    let refCloud = null;
-    let lastReport = null;
-    const localHistory = [];
-
-    function updateClock() {
-      const now = new Date();
-      document.getElementById('clock-badge').textContent = now.toISOString().replace('T', ' ').slice(0, 19);
-    }
-    setInterval(updateClock, 1000);
-    updateClock();
-
-    function deviationColor(dev, tol) {
-      const absDev = Math.abs(dev);
-      const ratio = Math.min(absDev / (tol * 2.0), 1.0);
-      const color = new THREE.Color();
-      if (absDev <= tol) color.setHex(0x10B981);
-      else if (dev > 0) color.setHex(ratio < 0.75 ? 0xF59E0B : 0xEF4444);
-      else color.setHex(ratio < 0.75 ? 0x06B6D4 : 0x3B82F6);
-      return color;
-    }
-
-    function renderClouds(data, tol) {
-      if (scanCloud) { scene.remove(scanCloud); scanCloud.geometry.dispose(); scanCloud.material.dispose(); }
-      if (refCloud) { scene.remove(refCloud); refCloud.geometry.dispose(); refCloud.material.dispose(); }
-
-      const geo = new THREE.BufferGeometry();
-      const pos = new Float32Array(data.points.length * 3);
-      const cols = new Float32Array(data.points.length * 3);
-      for (let i = 0; i < data.points.length; i++) {
-        pos[i * 3] = data.points[i][0];
-        pos[i * 3 + 1] = data.points[i][2];
-        pos[i * 3 + 2] = data.points[i][1];
-        const c = deviationColor(data.deviations[i], tol);
-        cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b;
-      }
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-      scanCloud = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.025, vertexColors: true }));
-      scanCloud.visible = document.getElementById('toggle-scan').checked;
-      scene.add(scanCloud);
-
-      if (data.ref_points && data.ref_points.length > 0) {
-        const rGeo = new THREE.BufferGeometry();
-        const rPos = new Float32Array(data.ref_points.length * 3);
-        for (let i = 0; i < data.ref_points.length; i++) {
-          rPos[i * 3] = data.ref_points[i][0];
-          rPos[i * 3 + 1] = data.ref_points[i][2];
-          rPos[i * 3 + 2] = data.ref_points[i][1];
-        }
-        rGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3));
-        refCloud = new THREE.Points(rGeo, new THREE.PointsMaterial({ size: 0.022, color: 0x38BDF8, transparent: true, opacity: 0.2 }));
-        refCloud.visible = document.getElementById('toggle-ref').checked;
-        scene.add(refCloud);
-      }
-    }
-
-    function generateLocalFallback(tol) {
-      const pts = [], refPts = [], devs = [];
-      const warp = 0.18;
-      for (let i = 0; i < 15000; i++) {
-        const angle = Math.random() * Math.PI * 2;
-        const z = Math.random() * 2.5;
-        const rx = Math.cos(angle), ry = Math.sin(angle);
-        refPts.push([rx, ry, z]);
-        let x = rx, y = ry, d = (Math.random() - 0.5) * 0.04;
-        if (x > 0.5) {
-          const w = warp * Math.sin(z * 2.0);
-          x += w;
-          d += w;
-        }
-        pts.push([x, y, z]);
-        devs.push(d);
-      }
-      const rmsD = Math.sqrt(devs.reduce((a, b) => a + b * b, 0) / devs.length);
-      const inTol = (devs.filter(d => Math.abs(d) <= tol).length / devs.length) * 100;
-      const defectsCount = devs.filter(d => Math.abs(d) > tol).length;
-      return {
-        points: pts, ref_points: refPts, deviations: devs, tolerance_mm: tol,
-        point_count: pts.length,
-        defects_count: defectsCount,
-        severity: inTol >= 99 ? 'NONE' : (inTol >= 90 ? 'MINOR' : 'CRITICAL'),
-        rms_deviation_mm: Number(rmsD.toFixed(4)),
-        flatness_mm: 0.047,
-        cylindricity_mm: 0.103,
-        concentricity_mm: 0.033,
-        est_diameter_mm: 2.0,
-        in_tolerance_pct: Number(inTol.toFixed(2)),
-        fitness: 0.992,
-        status: inTol >= 95 ? 'PASS' : 'FAIL'
-      };
-    }
-
-    function renderPanorama(data, tol) {
-      const canvas = document.getElementById('pano-canvas');
-      const ctx = canvas.getContext('2d');
-      canvas.width = canvas.clientWidth;
-      canvas.height = canvas.clientHeight;
-      ctx.fillStyle = '#0B111A';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      for (let i = 0; i < data.points.length; i++) {
-        const p = data.points[i];
-        const angle = (Math.atan2(p[1], p[0]) * 180 / Math.PI + 360) % 360;
-        const z = Math.min(Math.max(p[2] / 2.5, 0), 1);
-        const dev = data.deviations[i];
-        const absD = Math.abs(dev);
-        const x = (angle / 360) * canvas.width;
-        const y = (1 - z) * (canvas.height - 6) + 3;
-        if (absD <= tol) ctx.fillStyle = 'rgba(16, 185, 129, 0.8)';
-        else if (dev > 0) ctx.fillStyle = absD > tol * 1.5 ? '#EF4444' : '#F59E0B';
-        else ctx.fillStyle = absD > tol * 1.5 ? '#3B82F6' : '#06B6D4';
-        ctx.fillRect(x, y, 2, 2);
-      }
-    }
-
-    function renderHistogram(deviations, tol) {
-      const canvas = document.getElementById('hist-canvas');
-      const ctx = canvas.getContext('2d');
-      canvas.width = canvas.clientWidth;
-      canvas.height = canvas.clientHeight;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (!deviations || deviations.length === 0) return;
-
-      const bins = 40, range = tol * 2.5;
-      const counts = new Array(bins).fill(0);
-      for (const d of deviations) {
-        const idx = Math.min(bins - 1, Math.max(0, Math.floor(((d + range) / (2 * range)) * bins)));
-        counts[idx]++;
-      }
-      const maxC = Math.max(...counts, 1);
-      const barW = (canvas.width - 8) / bins;
-      for (let i = 0; i < bins; i++) {
-        const binCenter = -range + ((i + 0.5) / bins) * (2 * range);
-        ctx.fillStyle = Math.abs(binCenter) <= tol ? 'rgba(16, 185, 129, 0.6)' : (binCenter > 0 ? 'rgba(239, 68, 68, 0.7)' : 'rgba(59, 130, 246, 0.7)');
-        const h = (counts[i] / maxC) * (canvas.height - 8);
-        ctx.fillRect(4 + i * barW, canvas.height - 4 - h, Math.max(1, barW - 1), h);
-      }
-    }
-
-    function renderSpc(items) {
-      const canvas = document.getElementById('spc-cyl-canvas');
-      const ctx = canvas.getContext('2d');
-      canvas.width = canvas.clientWidth;
-      canvas.height = canvas.clientHeight;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const rev = [...items].reverse();
-      if (rev.length > 1) {
-        const maxR = Math.max(...rev.map(r => r.rms_deviation_mm), 0.15);
-        ctx.strokeStyle = '#06B6D4';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        rev.forEach((r, idx) => {
-          const x = (idx / (rev.length - 1)) * (canvas.width - 12) + 6;
-          const y = canvas.height - 6 - (r.rms_deviation_mm / maxR) * (canvas.height - 12);
-          if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        });
-        ctx.stroke();
-      }
-    }
-
-    async function loadHistory() {
-      try {
-        const res = await fetch(`${API_BASE}/api/history?limit=8`);
-        if (!res.ok) throw new Error('Offline');
-        const { items } = await res.json();
-        renderSpc(items);
-      } catch {
-        renderSpc(localHistory);
-      }
-    }
-
-    function updateUI(data, tol) {
-      lastReport = data;
-      renderClouds(data, tol);
-      renderPanorama(data, tol);
-      renderHistogram(data.deviations, tol);
-
-      document.getElementById('m-rms').textContent = `${data.rms_deviation_mm} mm`;
-      document.getElementById('m-pts').textContent = (data.point_count || data.points.length).toLocaleString();
-      const tolEl = document.getElementById('m-tol');
-      tolEl.textContent = `±${tol.toFixed(3)} mm [${data.status}]`;
-      tolEl.className = data.status === 'PASS' ? 'text-emerald-400' : 'text-red-400';
-
-      document.getElementById('scale-max').textContent = `+${(tol * 2).toFixed(2)} mm`;
-      document.getElementById('scale-min').textContent = `-${(tol * 2).toFixed(2)} mm`;
-      document.getElementById('pano-footer').textContent = `Defects detected: ${data.defects_count ?? '--'} | Severity: ${data.severity ?? '--'} | Inspection Area: 4,520 mm²`;
-
-      const setGdt = (id, val, limit) => {
-        const el = document.getElementById(id);
-        const tolCell = document.getElementById(`${id}-tol`);
-        const st = document.getElementById(`${id}-st`);
-        if (tolCell) tolCell.textContent = `±${limit.toFixed(2)}`;
-        if (val === undefined) { el.textContent = '--'; st.textContent = '--'; return; }
-        el.textContent = `${val.toFixed(3)}`;
-        const ok = val <= limit;
-        st.textContent = ok ? 'PASS' : 'FAIL';
-        st.className = `text-right font-bold ${ok ? 'text-emerald-400' : 'text-red-400'}`;
-      };
-      setGdt('gdt-flat', data.flatness_mm, tol);
-      setGdt('gdt-cyl', data.cylindricity_mm, tol * 1.5);
-      setGdt('gdt-conc', data.concentricity_mm, tol);
-      document.getElementById('gdt-dia').textContent = data.est_diameter_mm !== undefined ? `${data.est_diameter_mm.toFixed(3)}` : '--';
-
-      loadHistory();
-    }
-
-    async function runScan() {
-      document.getElementById('loading-overlay').classList.remove('hidden');
-      const tol = parseFloat(document.getElementById('tol-slider').value);
-      const partName = encodeURIComponent(document.getElementById('part-select').value);
-      const badge = document.getElementById('backend-badge');
-      let data;
-      try {
-        const res = await fetch(`${API_BASE}/api/scan/sandbox?tolerance_mm=${tol}&part_name=${partName}`, { method: 'POST' });
-        if (!res.ok) throw new Error('Offline');
-        data = await res.json();
-        badge.textContent = '● 3D SCANNER: ACTIVE';
-        badge.className = 'px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400';
-      } catch {
-        data = generateLocalFallback(tol);
-        localHistory.unshift({ part_name: partName, status: data.status, rms_deviation_mm: data.rms_deviation_mm });
-        if (localHistory.length > 8) localHistory.pop();
-        badge.textContent = '● 3D SCANNER: FALLBACK';
-        badge.className = 'px-2.5 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-400';
-      } finally {
-        document.getElementById('loading-overlay').classList.add('hidden');
-      }
-      updateUI(data, tol);
-    }
-
-    async function runOcr() {
-      try {
-        const res = await fetch(`${API_BASE}/api/vision/ocr`, { method: 'POST' });
-        const data = await res.json();
-        if (data.detections && data.detections.length > 0) {
-          document.getElementById('ocr-main-text').textContent = data.detections[0].text;
-          document.getElementById('ocr-main-conf').textContent = `CONF: ${(data.detections[0].confidence * 100).toFixed(1)}%`;
-        }
-        if (data.bores) {
-          document.getElementById('bore-overlays').innerHTML = data.bores.map(b => `
-            <div style="left:${b.x_pct}%;top:${b.y_pct}%" class="absolute -translate-x-1/2 -translate-y-1/2 flex items-center gap-1.5">
-              <div class="w-5 h-5 rounded-full border-2 border-emerald-400"></div>
-              <div class="px-1.5 py-0.5 rounded bg-[#0B111A]/90 border border-emerald-500/50 text-[10px] font-mono text-emerald-300">
-                ${b.label} Ø ${b.diameter_mm.toFixed(2)} mm
-              </div>
-            </div>
-          `).join('');
-        }
-      } catch {}
-    }
-
-    document.getElementById('tol-slider').oninput = (e) => { document.getElementById('tol-val').textContent = e.target.value; };
-    document.getElementById('toggle-scan').onchange = (e) => { if (scanCloud) scanCloud.visible = e.target.checked; };
-    document.getElementById('toggle-ref').onchange = (e) => { if (refCloud) refCloud.visible = e.target.checked; };
-    document.getElementById('reset-cam-btn').onclick = () => { camera.position.set(3.8, 3.0, 3.8); controls.target.set(0, 1.0, 0); controls.update(); };
-    document.getElementById('scan-btn').onclick = runScan;
-    document.getElementById('part-select').onchange = runScan;
-    document.getElementById('ocr-btn').onclick = runOcr;
-
-    document.getElementById('cad-upload').onchange = async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const overlay = document.getElementById('loading-overlay');
-      const statusPill = document.getElementById('sys-status-pill');
-      overlay.classList.remove('hidden');
-      try {
-        const form = new FormData();
-        form.append('file', file);
-        const res = await fetch(`${API_BASE}/api/cad/upload`, { method: 'POST', body: form });
-        if (!res.ok) {
-          let detail = `${res.status} ${res.statusText}`;
-          try {
-            const errBody = await res.json();
-            if (errBody?.detail) detail = errBody.detail;
-          } catch {}
-          throw new Error(detail);
-        }
-        const data = await res.json();
-        if (statusPill) {
-          statusPill.textContent = `CAD: ${data.filename}`;
-          statusPill.className = 'px-2.5 py-1 rounded bg-cyan-500/10 border border-cyan-500/40 text-cyan-300';
-        }
-        await runScan();
-      } catch (err) {
-        if (statusPill) {
-          statusPill.textContent = 'UPLOAD FAILED';
-          statusPill.className = 'px-2.5 py-1 rounded bg-red-500/10 border border-red-500/40 text-red-400';
-        }
-        alert(`Upload CAD failed: ${err.message}`);
-      } finally {
-        overlay.classList.add('hidden');
-        e.target.value = '';
-      }
-    };
-
-    document.getElementById('auto-id-btn').onclick = async () => {
-      const overlay = document.getElementById('loading-overlay');
-      const statusPill = document.getElementById('sys-status-pill');
-      const tol = parseFloat(document.getElementById('tol-slider').value);
-      overlay.classList.remove('hidden');
-      try {
-        const res = await fetch(`${API_BASE}/api/scan/auto-identify?tolerance_mm=${tol}`, { method: 'POST' });
-        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-        const data = await res.json();
-        if (statusPill && data.matched_part) {
-          statusPill.textContent = `MATCH: ${data.matched_part}`;
-        }
-        updateUI(data, tol);
-      } catch (err) {
-        alert(`Auto-ID failed: ${err.message}`);
-      } finally {
-        overlay.classList.add('hidden');
-      }
-    };
-
-    document.getElementById('surface-diff-btn').onclick = async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/vision/surface-diff`, { method: 'POST' });
-        const d = await res.json();
-        document.getElementById('surface-diff-result').textContent = `Match: ${d.surface_match_pct}% (${d.status})`;
-      } catch {
-        document.getElementById('surface-diff-result').textContent = 'Backend offline';
-      }
-    };
-
-    document.getElementById('export-btn').onclick = () => {
-      if (!lastReport) return;
-      const blob = new Blob([JSON.stringify(lastReport, null, 2)], { type: 'application/json' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'inspection_report.json'; a.click();
-    };
-    document.getElementById('export-csv-btn').onclick = () => {
-      if (!lastReport) return;
-      const rows = ['index,x,y,z,dev_mm', ...lastReport.points.map((p, i) => `${i},${p[0].toFixed(4)},${p[1].toFixed(4)},${p[2].toFixed(4)},${lastReport.deviations[i].toFixed(4)}`)];
-      const blob = new Blob([rows.join('\n')], { type: 'text/csv' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'deviations.csv'; a.click();
-    };
-    document.getElementById('export-stl-btn').onclick = async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/scan/reconstruct?fmt=stl`, { method: 'POST' });
-        const blob = await res.blob();
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'reconstructed.stl'; a.click();
-      } catch { alert('Start backend to export .stl'); }
-    };
-    document.getElementById('export-pdf-btn').onclick = () => window.print();
-
-    window.addEventListener('resize', () => {
-      camera.aspect = container.clientWidth / container.clientHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(container.clientWidth, container.clientHeight);
-    });
-
-    function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); }
-    animate();
-    runScan();
-    runOcr();
-  </script>
+  <script type="module" src="/src/app.js"></script>
 </body>
 </html>
+
